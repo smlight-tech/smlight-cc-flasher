@@ -228,11 +228,11 @@ async def main() -> None:
         if args.bootloader_active_high or args.bootloader_invert_lines:
             bl.set_options(args.bootloader_active_high, args.bootloader_invert_lines)
 
-        await bl.invoke_bootloader()
-
         _LOGGER.info("Connecting to target...")
         device = CC26xx(cmd, firmware, args.m33)
-        await device.connect()
+        # resets the chip into the bootloader and retries with a re-opened
+        # port if it does not answer
+        await device.connect(bootloader=bl)
 
         if args.write or args.verify:
             _LOGGER.info("Reading data from %s", args.file)

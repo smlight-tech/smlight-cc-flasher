@@ -78,6 +78,10 @@ class Bootloader:
             self._host = match.group(1)
             self._smlight_net = True
 
+    def set_transport(self, transport: Any) -> None:
+        """Re-bind to a new transport after the port has been re-opened."""
+        self._serial = transport.serial
+
     def set_mode(self, mode: str, host: str | None = None) -> None:
         if host and not hasattr(self, "_host"):
             self._host = host
@@ -189,8 +193,12 @@ class CommandInterface:
     reader: asyncio.StreamReader
     writer: asyncio.StreamWriter
     webserial: bool
+    _port: str | None
+    _baudrate: int
 
     async def open(self, aport: str | None = None, abaudrate: int = 500000) -> None:
+        self._port = aport
+        self._baudrate = abaudrate
         self.reader, self.writer = await serial_asyncio.open_serial_connection(
             url=aport,
             baudrate=abaudrate,  # , timeout=1
@@ -207,6 +215,18 @@ class CommandInterface:
 
         self.writer.close()
         await self.writer.wait_closed()
+
+    async def reopen(self) -> None:
+        """Close and re-open the port with the same settings.
+
+        Used when the bootloader stopped answering: a fresh open resets the
+        serial state (and DTR/RTS) the same way a manual retry does.
+        """
+        try:
+            await self.close()
+        except Exception as e:  # port may already be gone
+            _LOGGER.debug("Ignoring error while closing port: %s", e)
+        await self.open(self._port, self._baudrate)
 
     @property
     def transport(self) -> Any:

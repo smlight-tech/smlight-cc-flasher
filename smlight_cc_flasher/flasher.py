@@ -64,12 +64,15 @@ class Flasher:
         elif bootloader_mode is not None:
             self.bootloader.set_mode(bootloader_mode)
 
-    async def connect(self) -> None:
-        _LOGGER.debug("Activate bootloader")
-        await self.bootloader.invoke_bootloader()
-        await self.chip.connect()
+    async def connect(self, retries: int = CC26xx.CONNECT_RETRIES) -> None:
+        """Reset the chip into the bootloader and connect, retrying with a
+        re-opened port if the bootloader does not answer (see CC26xx.connect)."""
+        await self.chip.connect(bootloader=self.bootloader, retries=retries)
 
     def set_firmware(self, file: FirmwareFile) -> None:
+        # keep Flasher.firmware in sync so flash() accepts firmware set this way
+        # (smlight-cc-web-tools calls async_init() without a file, then set_firmware())
+        self.firmware = file
         self.chip.set_firmware(file)
 
     async def flash(
