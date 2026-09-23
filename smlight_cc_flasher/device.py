@@ -1,14 +1,15 @@
 # Copyright (c) 2024, SMLIGHT <smartlight.email@gmail.com>
 # SPDX-License-Identifier: Apache-2.0
 
+import asyncio
 from asyncio.exceptions import TimeoutError
 import logging
 import math
 import struct
 from typing import Any
 
-from .command import CommandInterface
-from .exceptions import DeviceException
+from .command import Bootloader, CommandInterface
+from .exceptions import CmdException, DeviceException
 from .firmware import FirmwareFile
 
 _LOGGER = logging.getLogger(__name__)
@@ -295,7 +296,14 @@ class CC26xx(Chip):
     async def crc(self, address: int, size: int) -> int | None:
         return await self.command_interface.cmdCRC32(address, size)
 
-    async def connect(self) -> None:
+    # Retries for connect(): the CC26xx ROM bootloader occasionally ACKs the
+    # sync bytes right after a cold reset but ignores the first real command.
+    # Resetting the chip again and re-syncing fixes it.
+    CONNECT_RETRIES = 3
+    CONNECT_RETRY_DELAY = 0.2
+
+    async def _connect_once(self) -> None:
+        """Sync with the bootloader, check it answers commands, read chip info."""
         try:
             await self.command_interface.sendSynch()
         except TimeoutError:
@@ -303,7 +311,60 @@ class CC26xx(Chip):
                 "Can't connect to target. Ensure boot loader "
                 "is started. (no answer on synch sequence)"
             )
+
+        # Cheap round-trip before the memory reads of async_init(): a bootloader
+        # that ACKed the sync but drops commands is detected here with a clear error.
+        try:
+            await self.command_interface.cmdPing()
+        except CmdException as e:
+            raise DeviceException(
+                f"Boot loader answered the synch sequence but not the ping command ({e})"
+            )
+
         await self.async_init()
+
+    async def connect(
+        self,
+        bootloader: Bootloader | None = None,
+        retries: int = CONNECT_RETRIES,
+    ) -> None:
+        """Connect to the bootloader.
+
+        Without a ``bootloader`` this is a single attempt (the caller has already
+        put the chip into the bootloader). With one, the chip is reset into the
+        bootloader by ``bootloader.invoke_bootloader()`` and, if it does not
+        answer, the port is re-opened and the sequence repeated up to
+        ``retries`` times.
+        """
+        if bootloader is None:
+            await self._connect_once()
+            return
+
+        retries = max(1, retries)
+        last_error: Exception | None = None
+
+        for attempt in range(1, retries + 1):
+            _LOGGER.debug("Activate bootloader (attempt %d/%d)", attempt, retries)
+            await bootloader.invoke_bootloader()
+            try:
+                await self._connect_once()
+                return
+            except (DeviceException, CmdException) as e:
+                last_error = e
+                if attempt == retries:
+                    break
+                _LOGGER.warning(
+                    "Boot loader did not respond (%s), retrying %d/%d",
+                    e,
+                    attempt + 1,
+                    retries,
+                )
+                await self.command_interface.reopen()
+                bootloader.set_transport(self.command_interface.transport)
+                await asyncio.sleep(self.CONNECT_RETRY_DELAY)
+
+        assert last_error is not None
+        raise last_error
 
     async def erase(self) -> None:
         ret = await self.erase_bank()
