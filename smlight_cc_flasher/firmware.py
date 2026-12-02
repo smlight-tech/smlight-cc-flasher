@@ -8,8 +8,7 @@ import logging
 import struct
 from typing import Any
 
-from intelhex import IntelHex
-import magic
+from intelhex import HexReaderError, IntelHex
 
 from .exceptions import FwException
 
@@ -36,6 +35,22 @@ class Segment:
         _LOGGER.debug("Segment: 0x%08x, %d bytes", self.start, self.size)
 
 
+UTF8_BOM = b"\xef\xbb\xbf"
+
+
+def is_text(content: bytes) -> bool:
+    """ASCII without NUL bytes (a UTF-8 BOM first is allowed): a firmware binary always
+    has bytes above 0x7F or 0x00."""
+    body = content.removeprefix(UTF8_BOM)
+    return body.isascii() and b"\x00" not in body
+
+
+def is_intel_hex(content: bytes) -> bool:
+    """Intel HEX: text whose first record (after blank lines) starts with ':'."""
+    body = content.removeprefix(UTF8_BOM)
+    return is_text(body) and body.lstrip(b" \t\r\n").startswith(b":")
+
+
 class FirmwareFile:
     segments: list[Segment]
     data: bytearray
@@ -49,11 +64,9 @@ class FirmwareFile:
         """
         Read a firmware file and store its data ready for device programming.
 
-        This class will try to guess the file type using python-magic.
-
-        If python-magic indicates a plain text file, then the file will be
-        treated as one of Intel HEX format. In all other cases, the file will
-        be treated as a raw binary file.
+        The file type comes from the content: ASCII text whose first record
+        starts with ':' is Intel HEX, other text is refused, anything else is
+        a raw binary file.
 
         In both cases, the file's contents are stored in bytes for subsequent
         usage to program a device or to perform a crc check.
@@ -69,36 +82,27 @@ class FirmwareFile:
         self.segments = []
         self.ih: IntelHex
         self.size = 0
-        file_type: str | None = None
-
         if path:
-            file_type = magic.from_file(path, mime=True)
+            with open(path, "rb") as f:
+                content = f.read()
         elif buffer:
-            file_type = magic.from_buffer(bytes(buffer), mime=True)
+            content = bytes(buffer)
         else:
             return
 
-        if file_type == "text/plain" or file_type == "text/x-hex":
+        if is_intel_hex(content):
             _LOGGER.info("Firmware file: Intel Hex")
-
-            fobj: str | StringIO
-            if buffer:
-                fobj = StringIO(bytearray(buffer).decode())
-            else:
-                fobj = path  # type: ignore[assignment]
-            self.read_hex(fobj)
-        elif (
-            file_type == "application/octet-stream"
-            or file_type == "application/x-dosexec"
-        ):
-            _LOGGER.info("Firmware file: Raw Binary")
-            if path:
-                self._read_bin(path)
-            elif buffer:
-                self._read_bin(buffer)
+            try:
+                self.read_hex(StringIO(content.removeprefix(UTF8_BOM).decode("ascii")))
+            except HexReaderError as err:
+                raise FwException(f"Damaged Intel HEX file: {err}") from err
+        elif is_text(content):
+            raise FwException(
+                "Could not determine firmware type: a text file that is not Intel HEX"
+            )
         else:
-            error_str = f"Could not determine firmware type, {file_type}"
-            raise FwException(error_str)
+            _LOGGER.info("Firmware file: Raw Binary")
+            self._read_bin(content)
 
     def read_hex(self, path: str | StringIO) -> None:
         self.ih = IntelHex(path)

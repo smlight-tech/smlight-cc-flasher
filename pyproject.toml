@@ -23,12 +23,11 @@ classifiers = [
 requires-python = ">=3.12"
 dependencies = [
 	"coloredlogs~=15.0",
-	"gpiod>=2.4.0",
+	"gpiod>=2.4.0; sys_platform == 'linux'",
 	"intelhex~=2.3.0",
 	"pyserial-asyncio~=0.6",
 	"pysmlight>=0.3.0,<1.0.0",
-	"python_magic~=0.4.27",
-	"tqdm~=4.67.0",
+	"tqdm>=4.67.0",
 ]
 
 [project.scripts]
@@ -107,7 +106,7 @@ module = [
     "serial_asyncio",
     "coloredlogs",
     "intelhex",
-    "magic",
+    "gpiod",
 ]
 ignore_missing_imports = true
 

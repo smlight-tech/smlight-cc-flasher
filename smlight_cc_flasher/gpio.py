@@ -4,7 +4,7 @@ import logging
 import os
 import time
 
-import gpiod
+from .exceptions import CmdException
 
 logger = logging.getLogger(__name__)
 
@@ -58,6 +58,15 @@ def _send_gpio_pattern(chip: str, pattern: list[GpioPattern]) -> None:
     """Send GPIO pattern to chip."""
     logger.debug("Sending GPIO pattern to chip %s", chip)  # noqa: UP031
 
+    # gpiod (libgpiod) exists on Linux only: imported here, when a GPIO reset is used, so the
+    # flasher installs and works over a serial port or the network on Windows and macOS too
+    try:
+        import gpiod
+    except ImportError as err:
+        raise CmdException(
+            "GPIO bootloader reset needs Linux with the gpiod package (libgpiod)"
+        ) from err
+
     chip_path = _resolve_chip_path(chip)
 
     line_config: dict[int | str, gpiod.LineSettings] = {
@@ -71,7 +80,7 @@ def _send_gpio_pattern(chip: str, pattern: list[GpioPattern]) -> None:
     with gpiod.request_lines(
         path=chip_path,
         consumer="smlight-cc-flasher",
-        config=line_config,  # type: ignore[arg-type]
+        config=line_config,  # type: ignore[arg-type, unused-ignore]
     ) as request:
         time.sleep(pattern[0].delay_after)
 

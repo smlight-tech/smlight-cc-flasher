@@ -1,7 +1,10 @@
 """Tests for GPIO module."""
 
+import sys
+
 import pytest
 
+from smlight_cc_flasher.exceptions import CmdException
 from smlight_cc_flasher.gpio import GpioPattern, send_gpio_pattern
 
 
@@ -37,3 +40,14 @@ async def test_send_gpio_pattern_basic(mock_gpiod, mocker, sample_gpio_config):
 
     mock_request = mock_gpiod.request_lines.return_value.__enter__.return_value
     assert mock_request.set_values.call_count == len(sample_gpio_config.patterns) - 1
+
+
+@pytest.mark.asyncio
+async def test_send_gpio_pattern_without_gpiod(mocker, sample_gpio_config):
+    """Without gpiod (Windows, macOS) a GPIO reset fails with a clear error."""
+    mocker.patch.dict(
+        sys.modules, {"gpiod": None}
+    )  # makes `import gpiod` raise ImportError
+
+    with pytest.raises(CmdException, match="needs Linux with the gpiod package"):
+        await send_gpio_pattern(sample_gpio_config.chip, sample_gpio_config.patterns)

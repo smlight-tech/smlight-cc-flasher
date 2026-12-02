@@ -6,6 +6,10 @@ Firmware flasher for Texas Instruments CC13xx / CC26xx Zigbee SoCs.
 ```console
 $ pip install smlight-cc-flasher
 ```
+Runs on Linux, macOS and Windows. The GPIO bootloader reset (`--bootloader-reset smhub`, `smhub-1`) needs Linux:
+its `gpiod` dependency is installed there only.
+
+Firmware files are told apart by their content: Intel HEX (ASCII text of `:` records) or a raw binary image.
 ## Usage
 While this flasher was based on `cc2538-bsl`, some CLI options have changed:
 -  `-p, --port` is now `-d, --device` for input `/dev/ttyUSB0` or `socket://host:port`

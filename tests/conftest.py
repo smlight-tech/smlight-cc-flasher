@@ -1,5 +1,7 @@
 """Pytest configuration and fixtures for smlight_cc_flasher tests."""
 
+import sys
+
 import pytest
 
 from smlight_cc_flasher.gpio import GpioConfig, GpioPattern
@@ -10,7 +12,8 @@ def mock_gpiod(mocker):
     """Mock gpiod module."""
     mocker.patch("smlight_cc_flasher.gpio.os.path.exists", return_value=True)
 
-    mock = mocker.patch("smlight_cc_flasher.gpio.gpiod")
+    mock = mocker.MagicMock()
+    mocker.patch.dict(sys.modules, {"gpiod": mock})
 
     mock.LineSettings.return_value = mocker.MagicMock()
 
