@@ -2,6 +2,7 @@
 
 from unittest.mock import AsyncMock
 
+from intelhex import IntelHex
 import pytest
 
 from smlight_cc_flasher.cli import main
@@ -134,3 +135,57 @@ async def test_cli_no_ieee_action_on_read(mocker):
 
     # Should NOT call set_ieee_address because we are not writing and not specifying address
     mock_device.set_ieee_address.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "config,force,allowed",
+    [
+        (bytes.fromhex("c5 0f fe c5"), False, True),
+        (bytes.fromhex("00 0f fe c5"), False, False),
+        (b"", False, False),
+        (bytes.fromhex("00 0f fe c5"), True, True),
+        (b"", True, True),
+    ],
+)
+async def test_cli_bootloader_guard_before_erase(
+    mocker, tmp_path, config, force, allowed
+):
+    """Only the actual BL_CONFIG word may satisfy the pre-erase safety check."""
+    path = tmp_path / "firmware.hex"
+    image = IntelHex()
+    image.puts(0x56000, b"\x00" * 0x30 + bytes.fromhex("c5 0f fe c5"))
+    if config:
+        image.puts(0x57FD8, config)
+    image.write_hex_file(str(path))
+
+    argv = ["prog", "-d", "/dev/ttyUSB0", "-ewv", str(path)]
+    if force:
+        argv.append("--force")
+    mocker.patch("sys.argv", argv)
+    cmd = mocker.patch("smlight_cc_flasher.cli.CommandInterface").return_value
+    cmd.open = AsyncMock()
+    cmd.cmdReset = AsyncMock()
+    cmd.close = AsyncMock()
+    boot = mocker.patch("smlight_cc_flasher.cli.Bootloader").return_value
+    boot.invoke_bootloader = AsyncMock()
+    device = mocker.patch("smlight_cc_flasher.cli.CC26xx").return_value
+    device.bootloader_flash_address = 0x57FD8
+    device.flash_start_addr = 0
+    device.ieee_address_secondary = None
+    device.connect = AsyncMock()
+    device.erase = AsyncMock()
+    device.flash = AsyncMock()
+    device.verify = AsyncMock()
+    mocker.patch("smlight_cc_flasher.cli.tqdm")
+
+    if allowed:
+        await main()
+        device.erase.assert_awaited_once()
+        device.flash.assert_awaited_once()
+        device.verify.assert_awaited_once()
+    else:
+        with pytest.raises(Exception, match="Bootloader not active"):
+            await main()
+        device.erase.assert_not_awaited()
+        device.flash.assert_not_awaited()
+        device.verify.assert_not_awaited()

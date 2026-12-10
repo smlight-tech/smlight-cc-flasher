@@ -243,7 +243,12 @@ async def main() -> None:
                 args.erase = True
 
             bl_active = firmware.check_bootloader(
-                device.bootloader_address - device.CCFG_BASE - device.CCFG_START
+                device.bootloader_flash_address,
+                binary_start_address=(
+                    args.address
+                    if args.address is not None
+                    else device.flash_start_addr
+                ),
             )
             if not (bl_active or args.force):
                 raise Exception(
