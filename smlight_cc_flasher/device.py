@@ -119,6 +119,16 @@ class CC26xx(Chip):
             self.CCFG_START = 0x1FA8
             self.FLASH_BASE = 0x40030000
 
+    @property
+    def bootloader_flash_address(self) -> int:
+        """Return the BL_CONFIG address as represented in a firmware image."""
+        if self.m33:
+            # CC13x4/CC26x4 have a separate CCFG region.
+            return self.bootloader_address
+        # CC13x0/CC26x0 and CC13x2/CC26x2 store BL_CONFIG 0x28
+        # bytes before the end of main flash (TI SWRA466E, section 2.1).
+        return self.size - 0x28
+
     def set_firmware(self, file: FirmwareFile) -> None:
         self._firmware = file
 

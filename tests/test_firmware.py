@@ -1,10 +1,14 @@
 """Tests for firmware module."""
 
 import binascii
+from io import StringIO
+from unittest.mock import Mock
 
+from intelhex import IntelHex
 import pytest
 
-from smlight_cc_flasher.firmware import Segment
+from smlight_cc_flasher.device import CC26xx
+from smlight_cc_flasher.firmware import FirmwareFile, Segment
 
 
 class TestSegment:
@@ -52,3 +56,86 @@ class TestSegment:
             AssertionError, match="Segment size does not match data size"
         ):
             Segment(start=0x0, end=0x10, bytes=data)
+
+
+BOOTLOADER_ENABLED = bytes.fromhex("c5 0f fe c5")
+
+
+def hex_firmware(records):
+    """Create an Intel HEX image with explicitly addressed bytes."""
+    ih = IntelHex()
+    for address, data in records:
+        ih.puts(address, data)
+    stream = StringIO()
+    ih.write_hex_file(stream)
+    stream.seek(0)
+    firmware = FirmwareFile()
+    firmware.read_hex(stream)
+    return firmware
+
+
+@pytest.mark.parametrize("start", [0x56000, 0x57FA8, 0x57FD8])
+def test_bootloader_hex_segment_layout(start):
+    """BL_CONFIG is independent of the final segment's start address."""
+    address = 0x57FD8
+    firmware = hex_firmware(
+        [(0, b"\x00" * 16), (start, b"\x00" * (address - start) + BOOTLOADER_ENABLED)]
+    )
+    assert firmware.check_bootloader(address)
+
+
+def test_bootloader_hex_not_in_final_segment():
+    firmware = hex_firmware([(0x57FD8, BOOTLOADER_ENABLED), (0x60000, b"\x00" * 16)])
+    assert firmware.check_bootloader(0x57FD8)
+
+
+@pytest.mark.parametrize(
+    "data",
+    [bytes.fromhex("00 0f fe c5"), bytes.fromhex("c5 0f fe 00"), b"\xff" * 4],
+)
+def test_bootloader_disabled_with_decoy_signature(data):
+    """An enabled-looking word at the old offset must not bypass the check."""
+    page = bytearray(0x2000)
+    page[0x30:0x34] = BOOTLOADER_ENABLED
+    page[0x1FD8:0x1FDC] = data
+    firmware = hex_firmware([(0x56000, bytes(page))])
+    assert not firmware.check_bootloader(0x57FD8)
+
+
+@pytest.mark.parametrize(
+    "records",
+    [
+        [(0x56030, BOOTLOADER_ENABLED)],
+        [(0x57FD8, BOOTLOADER_ENABLED[:3])],
+        [(0x57FD8, BOOTLOADER_ENABLED[:1]), (0x57FDB, BOOTLOADER_ENABLED[3:])],
+    ],
+)
+def test_bootloader_missing_or_incomplete(records):
+    assert not hex_firmware(records).check_bootloader(0x57FD8)
+
+
+@pytest.mark.parametrize("start", [0, 0x56000])
+def test_bootloader_binary_address(start):
+    firmware = FirmwareFile()
+    firmware._read_bin(b"\x00" * (0x57FD8 - start) + BOOTLOADER_ENABLED)
+    assert firmware.check_bootloader(0x57FD8, binary_start_address=start)
+    assert not firmware.check_bootloader(0x57FDC, binary_start_address=start)
+    if start:
+        assert not firmware.check_bootloader(start - 4, binary_start_address=start)
+
+
+@pytest.mark.parametrize(
+    "m33,size,address",
+    [
+        (False, 0x20000, 0x1FFD8),
+        (False, 0x58000, 0x57FD8),
+        (False, 0xB0000, 0xAFFD8),
+        (True, 0x100000, 0x50000028),
+    ],
+)
+def test_bootloader_firmware_address(m33, size, address):
+    device = CC26xx(Mock(), m33=m33)
+    device.size = size
+    device.bootloader_address = device.CCFG_BASE + device.CCFG_OFFSET + 0x28
+    assert device.bootloader_flash_address == address
+    assert hex_firmware([(address, BOOTLOADER_ENABLED)]).check_bootloader(address)

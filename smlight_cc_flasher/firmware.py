@@ -8,7 +8,7 @@ import logging
 import struct
 from typing import Any
 
-from intelhex import IntelHex
+from intelhex import IntelHex, NotEnoughDataError
 import magic
 
 from .exceptions import FwException
@@ -67,6 +67,7 @@ class FirmwareFile:
         """
         self._crc32: int | None = None
         self.segments = []
+        self.data = bytearray()
         self.ih: IntelHex
         self.size = 0
         file_type: str | None = None
@@ -137,17 +138,26 @@ class FirmwareFile:
 
         return self._crc32
 
-    def check_bootloader(self, offset: int) -> bool:
-        """
-        Check if the settings of bootloader in firmware image
+    def check_bootloader(self, address: int, *, binary_start_address: int = 0) -> bool:
+        """Check BL_CONFIG at its absolute address in the programmed image.
 
-        Parameters:
-            offset -- The offset to the BL_CONFIG field in the CCFG area
-
-        Return:
-            True if the bootloader backdoor is enabled, False otherwise
+        Intel HEX records already specify absolute addresses. Raw binary
+        images are relative to the selected flash start address. Missing or
+        incomplete configuration is not evidence of an enabled bootloader.
         """
-        data = self.segments[-1].bytes[offset : offset + 4]
+        if self.segments:
+            try:
+                data = bytes(self.ih.gets(address, 4))
+            except NotEnoughDataError:
+                data = b""
+        else:
+            offset = address - binary_start_address
+            data = bytes(self.data[offset : offset + 4]) if offset >= 0 else b""
+
+        if len(data) != 4:
+            _LOGGER.warning("BL_CONFIG missing or incomplete at 0x%08x", address)
+            return False
+
         _LOGGER.debug("BL_CONFIG: 0x%08x", struct.unpack("<I", data)[0])  # noqa: UP031
 
         bl_enabled = data[0] == 0xC5 and data[3] == 0xC5
